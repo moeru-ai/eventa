@@ -38,8 +38,8 @@ export type ExtractInvokeResponseOptions<EC extends EventContext<any, any>>
         : undefined
     : undefined
 
-export type InvokeFunction<Res, Req, EC extends EventContext<any, any>>
-  = [Req] extends [undefined]
+export type InvokeFunction<Res, Req, EC extends EventContext<any, any> = EventContext<any, any>>
+  = undefined extends Req
     ? IsInvokeRequestOptional<EC> extends true
       ? (req?: Req, options?: ExtractInvokeRequestOptions<EC>) => Promise<Res>
       : (req: Req, options: ExtractInvokeRequestOptions<EC>) => Promise<Res>
@@ -47,7 +47,7 @@ export type InvokeFunction<Res, Req, EC extends EventContext<any, any>>
       ? (req: Req, options?: ExtractInvokeRequestOptions<EC>) => Promise<Res>
       : (req: Req, options: ExtractInvokeRequestOptions<EC>) => Promise<Res>
 
-export type InvokeFunctionMap<EventMap extends Record<string, InvokeEventa<any, any, any, any>>, EC extends EventContext<any, any>> = {
+export type InvokeFunctionMap<EventMap extends Record<string, InvokeEventa<any, any, any, any>>, EC extends EventContext<any, any> = EventContext<any, any>> = {
   [K in keyof EventMap]: EventMap[K] extends InvokeEventa<infer Res, infer Req, any, any> ? InvokeFunction<Res, Req, EC> : never
 }
 

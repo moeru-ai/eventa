@@ -1,4 +1,4 @@
-import type { IpcRenderer, IpcRendererListener } from '@electron-toolkit/preload'
+import type { IpcRendererListener } from '@electron-toolkit/preload'
 
 import type { CreateContextOptions } from '../../context'
 
@@ -6,6 +6,13 @@ import { createContext as createBaseContext } from '../../context'
 import { and, EventaFlowDirection, matchBy } from '../../eventa'
 import { createOutboundInner, restoreInner } from '../internal'
 import { errorEvent } from './shared'
+
+/** Minimal Electron IpcRenderer contract compatible with both native Electron and `@electron-toolkit/preload`. */
+export interface ElectronIpcRendererLike {
+  on: (channel: string, listener: IpcRendererListener) => unknown
+  removeListener: (channel: string, listener: IpcRendererListener) => unknown
+  send: (channel: string, ...args: any[]) => void
+}
 
 /** Creates an Eventa Context backed by Electron renderer IPC. */
 export interface ElectronRendererAdapterOptions {
@@ -24,7 +31,7 @@ export interface ElectronRendererEmitOptions {
   raw: { ipcRendererEvent: Electron.IpcRendererEvent, event: Event | unknown }
 }
 
-export function createContext(ipcRenderer: IpcRenderer, options?: ElectronRendererAdapterOptions) {
+export function createContext(ipcRenderer: ElectronIpcRendererLike, options?: ElectronRendererAdapterOptions) {
   const ctx = createBaseContext<undefined, ElectronRendererEmitOptions>(options?.context)
   const {
     messageEventName = 'eventa-message',
@@ -35,7 +42,7 @@ export function createContext(ipcRenderer: IpcRenderer, options?: ElectronRender
   function listen(channel: string, listener: IpcRendererListener) {
     const remove = ipcRenderer.on(channel, listener)
     // The preload bridge retains the registered callback inside this disposer.
-    cleanupRemoval.push({ remove: typeof remove === 'function' ? remove : () => ipcRenderer.removeListener(channel, listener) })
+    cleanupRemoval.push({ remove: typeof remove === 'function' ? () => (remove as () => void)() : () => ipcRenderer.removeListener(channel, listener) })
   }
   const stopSending = ctx.on(and(
     matchBy(event => !('_flowDirection' in event) || !event._flowDirection || event._flowDirection === EventaFlowDirection.Outbound),

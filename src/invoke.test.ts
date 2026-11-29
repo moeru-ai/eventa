@@ -1,4 +1,4 @@
-import type { InvokeFunction } from './invoke'
+import type { InvokeFunction, InvokeFunctionMap } from './invoke'
 
 import { sleep } from '@moeru/std/sleep'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
@@ -502,5 +502,23 @@ describe('invoke-type-safety', () => {
 
     type Expected = InvokeFunction<number, ReadableStream<number>, typeof context>
     expectTypeOf<typeof _invoke>().toEqualTypeOf<Expected>()
+  })
+
+  it('should default InvokeFunctionMap context generic and treat optional Req payloads as optional arguments', async () => {
+    const ctx = createContext()
+    const events = {
+      list: defineInvokeEventa<string[], { path?: string } | undefined>('invoke:optional-req'),
+      ping: defineInvokeEventa<string>('invoke:void-req'),
+    }
+
+    defineInvokeHandlers(ctx, events, {
+      list: payload => [payload?.path ?? 'root'],
+      ping: () => 'pong',
+    })
+
+    const api: InvokeFunctionMap<typeof events> = defineInvokes(ctx, events)
+    expect(await api.list()).toEqual(['root'])
+    expect(await api.list({ path: '/tmp' })).toEqual(['/tmp'])
+    expect(await api.ping()).toBe('pong')
   })
 })
