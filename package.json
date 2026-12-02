@@ -120,7 +120,7 @@
     "up": "taze -w -r -I -f && pnpm prune && pnpm dedupe"
   },
   "peerDependencies": {
-    "@tauri-apps/api": ">=2.12.5",
+    "@tauri-apps/api": ">=2.13.0",
     "electron": ">=39",
     "h3": ">=2.0.8",
     "hono": ">=4.13.23",

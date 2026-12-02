@@ -193,8 +193,8 @@ catalogs:
       specifier: 0.1.0-beta.20
       version: 0.1.0-beta.20
     '@tauri-apps/api':
-      specifier: ^2.12.5
-      version: 2.12.5
+      specifier: ^2.13.0
+      version: 2.13.0
     '@types/node':
       specifier: ^26.6.11
       version: 26.6.11
@@ -284,7 +284,7 @@ importers:
         version: 0.1.0-beta.20
       '@tauri-apps/api':
         specifier: 'catalog:'
-        version: 2.12.5
+        version: 2.13.0
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -1136,8 +1136,8 @@ packages:
     resolution: {integrity: sha512-4BAffykYOgO+5nzBWYwE3W90sBgLJoUPRWWcL8wlyiM8IB8ipJz3UMJ9KXQd1RKQXpKp8Tutn80HZtWsu2u76w==}
     engines: {node: '>=10'}
 
-  '@tauri-apps/api@2.12.5':
-    resolution: {integrity: sha512-G9QIMt5fzED+aS4QhVK3w1HWLKpLIwH/MnpCr9z1ugGEHnS2ORmqrLkc0uALOjRK4qXJy+4Yiw8LDl/KicC1Hg==}
+  '@tauri-apps/api@2.13.0':
+    resolution: {integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==}
 
   '@tybys/wasm-util@0.10.4':
     resolution: {integrity: sha512-W3c4gRigFS0T/Ma4qIYF3GDAc5AQdHb1yL5znJT1Zv1YaD9Kitx656wBjvr19qbiosmZT8lWDM5BEMynUqX65A==}
@@ -3770,7 +3770,7 @@ snapshots:
     dependencies:
       defer-to-connect: 2.0.1
 
-  '@tauri-apps/api@2.12.5': {}
+  '@tauri-apps/api@2.13.0': {}
 
   '@tybys/wasm-util@0.10.4':
     dependencies:
