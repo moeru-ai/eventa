@@ -292,9 +292,9 @@ export function defineStreamInvokeHandler<
   E = any,
   EO extends { raw?: any } = any,
 >(serverCtx: EventContext<E, EO>, event: InvokeEventa<Res, Req, ResErr, ReqErr>, fn: StreamHandler<Res, Req, EO>): () => void {
-  const invokeReceiveEvent = (invokeId: string) => defineEventa(`${event.receiveEvent.id}-${invokeId}`) as ReceiveEvent<Res>
-  const invokeReceiveEventError = (invokeId: string) => defineEventa(`${event.receiveEventError.id}-${invokeId}`) as ReceiveEventError<Res, Req, ResErr, ReqErr>
-  const invokeReceiveEventStreamEnd = (invokeId: string) => defineEventa(`${event.receiveEventStreamEnd.id}-${invokeId}`) as ReceiveEventStreamEnd<Res>
+  const invokeReceiveEvent = (invokeId: string) => ({ ...defineEventa(`${event.receiveEvent.id}-${invokeId}`), invokeType: event.receiveEvent.invokeType }) as ReceiveEvent<Res>
+  const invokeReceiveEventError = (invokeId: string) => ({ ...defineEventa(`${event.receiveEventError.id}-${invokeId}`), invokeType: event.receiveEventError.invokeType }) as ReceiveEventError<Res, Req, ResErr, ReqErr>
+  const invokeReceiveEventStreamEnd = (invokeId: string) => ({ ...defineEventa(`${event.receiveEventStreamEnd.id}-${invokeId}`), invokeType: event.receiveEventStreamEnd.invokeType }) as ReceiveEventStreamEnd<Res>
   const requestState = new InvokeState<Req>(serverCtx.signal)
 
   const handleInvoke = async (invokeId: string, payload: Req, options?: EO) => {
@@ -436,7 +436,7 @@ export function defineStreamInvokeHandler<
  *
  * @param handler Callback handler with `emit` for streaming responses.
  */
-export function toStreamHandler<Req, Res, EO extends { raw?: any } = any>(handler: (context: { payload: Req, options?: EO, emit: (data: Res) => void }) => Promise<void>): StreamHandler<Res, Req, EO> {
+export function toStreamHandler<Req, Res, EO extends { raw?: any } = any>(handler: (context: { payload: Req, options?: { abortController?: AbortController } & EO, emit: (data: Res) => void }) => Promise<void>): StreamHandler<Res, Req, EO> {
   return (payload, options) => {
     const values: Promise<[Res, boolean]>[] = []
     let resolve: (x: [Res, boolean]) => void

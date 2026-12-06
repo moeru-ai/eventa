@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { linkChannel, pipeChannel } from './channel'
 import { createContext } from './context'
+import { matchBy } from './eventa'
 import { defineInvokeEventa } from './invoke-shared'
 import { defineStreamInvoke, defineStreamInvokeHandler, toStreamHandler } from './stream'
 
@@ -626,6 +627,49 @@ describe('stream', () => {
     await handlerSettled
     expect(handlerError).toMatchObject({ name: 'AbortError' })
     expect(streamEndFrames).toBe(0)
+    link.dispose()
+  })
+
+  it('tags per-invocation stream response events with invokeType and exposes abortController in toStreamHandler', async () => {
+    const caller = createContext()
+    const handler = createContext()
+    const events = defineInvokeEventa<string, string>('stream:invoke-type-and-abort')
+    const seenInvokeTypes: Array<unknown> = []
+
+    const off = handler.on(matchBy('*'), (event) => {
+      if ('invokeType' in event) {
+        seenInvokeTypes.push((event as { invokeType?: unknown }).invokeType)
+      }
+    })
+    const link = linkChannel(caller, handler)
+
+    let aborted = false
+    defineStreamInvokeHandler(handler, events, toStreamHandler(async ({ payload, options, emit }) => {
+      if (payload === 'fail') {
+        throw Object.assign(new Error('stream boom'), { code: 'E_STREAM' })
+      }
+      options?.abortController?.signal.addEventListener('abort', () => {
+        aborted = true
+      })
+      emit('chunk-1')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }))
+
+    const invoke = defineStreamInvoke(caller, events)
+    const failRead = invoke('fail').getReader().read()
+    await expect(failRead).rejects.toMatchObject({ message: 'stream boom', code: 'E_STREAM' })
+    expect(seenInvokeTypes).toContain(events.receiveEventError.invokeType)
+
+    const ac = new AbortController()
+    const reader = invoke('wait', { signal: ac.signal }).getReader()
+    expect((await reader.read()).value).toBe('chunk-1')
+    expect(seenInvokeTypes).toContain(events.receiveEvent.invokeType)
+    ac.abort('stop')
+    await expect(reader.read()).rejects.toThrow()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(aborted).toBe(true)
+
+    off()
     link.dispose()
   })
 })
