@@ -17,7 +17,7 @@ catalog:
   bumpp: ^12.3.0
   crossws: ^0.4.17
   eslint: ^10.16.0
-  hono: ^4.13.23
+  hono: ^5.0.0
   nanoid: ^6.0.2
   picomatch: ^4.0.7
   playwright: ^1.65.2
