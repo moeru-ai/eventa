@@ -16,11 +16,11 @@ catalog:
   '@vitest/web-worker': ^5.1.2
   bumpp: ^12.3.0
   crossws: ^0.4.17
-  eslint: ^10.16.0
+  eslint: ^10.17.0
   hono: ^5.0.1
   nanoid: ^6.0.2
   picomatch: ^4.0.7
-  playwright: ^1.65.2
+  playwright: ^1.66.0
   taze: ^21.3.0
   tsdown: ^0.23.10
   tsx: ^4.23.15
