@@ -59,7 +59,7 @@ class FramedSocket extends EventEmitter {
   }
 
   send(frame: unknown): boolean {
-    if (this.#closed || this.socket.destroyed)
+    if (this.#closed || this.socket.destroyed || !this.socket.writable || this.socket.writableEnded)
       return false
 
     const encoded = Buffer.from(`${JSON.stringify(frame)}\n`)
@@ -67,7 +67,10 @@ class FramedSocket extends EventEmitter {
       this.socket.destroy(new Error(`Eventa Unix socket frame exceeds ${this.maxFrameBytes} bytes`))
       return false
     }
-    return this.socket.write(encoded)
+    // Ignore the backpressure boolean from socket.write(); Node.js queues the
+    // frame and drains it automatically, so false does not indicate disconnect.
+    this.socket.write(encoded)
+    return true
   }
 
   close(): void {
