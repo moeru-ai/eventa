@@ -2,7 +2,7 @@
   "name": "@moeru/eventa",
   "type": "module",
   "version": "1.0.4",
-  "packageManager": "pnpm@12.30.0",
+  "packageManager": "pnpm@12.30.1",
   "description": "Events are all you need",
   "author": {
     "name": "RainbowBird",
