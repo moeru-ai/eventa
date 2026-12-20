@@ -1,4 +1,4 @@
-import type { WSEvents } from 'hono/ws'
+import type { WSContext, WSEvents } from 'hono/ws'
 
 import type { EventContext } from '../../../context'
 import type { InvocableEventContext } from '../../../invoke'
@@ -20,6 +20,7 @@ export interface HonoWsRawEventOptions {
     error?: HonoWsErrorEvent
     message?: HonoWsMessageEvent
     open?: HonoWsOpenEvent
+    ws?: WSContext
   }
 }
 

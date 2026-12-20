@@ -1,5 +1,7 @@
 import type { Hooks } from 'crossws'
 
+import type { PeerContext } from './peer'
+
 import { plugin as ws } from 'crossws/server'
 import { defineWebSocketHandler, H3, serve } from 'h3'
 import { describe, expect, it, vi } from 'vitest'
@@ -209,5 +211,72 @@ describe('h3 websocket adapter', { timeout: 2000 }, async () => {
     wsConn.close()
 
     await expect(pending).rejects.toThrowError(/peer disconnected/i)
+  })
+
+  it('keeps concurrent peers isolated and aborts only the closed peer', async (testCtx) => {
+    const port = randomBetween(40000, 50000)
+    const app = new H3()
+    const peerEcho = defineInvokeEventa<{ out: string }, { value: string }>('test:h3:multi-peer:echo')
+    const serverPing = defineInvokeEventa<string, string>('test:h3:multi-peer:server-ping')
+    const connectedPeers: PeerContext[] = []
+    const peerBReady = createUntil<PeerContext>()
+
+    const { hooks } = createPeerHooks({
+      onContext(peerCtx) {
+        const index = connectedPeers.length
+        connectedPeers.push(peerCtx)
+        defineInvokeHandler(peerCtx.context, peerEcho, req => ({ out: `peer-${index}:${req.value}` }))
+        if (index === 1) {
+          peerBReady.handler(peerCtx)
+        }
+      },
+    })
+    app.get('/ws', defineWebSocketHandler(hooks))
+
+    const server = serve(app, {
+      port,
+      plugins: [ws({
+        resolve: async (req) => {
+          const response = (await app.fetch(req)) as Response & { crossws: Partial<Hooks> }
+          return response.crossws
+        },
+      })],
+    })
+    testCtx.onTestFinished(() => {
+      server.close()
+    })
+
+    const connectClient = async () => {
+      const opened = createUntil<void>()
+      const socket = new WebSocket(`ws://localhost:${port}/ws`)
+      socket.onopen = () => opened.handler()
+      await opened.promise
+      testCtx.onTestFinished(() => {
+        socket.close()
+      })
+      return { socket, ...createContext(socket) }
+    }
+
+    const clientA = await connectClient()
+    const clientB = await connectClient()
+    await peerBReady.promise
+
+    // Both clients must work after clientB opens (regression for overwritten hook slots).
+    const resA = await defineInvoke(clientA.context, peerEcho)({ value: 'from-a' })
+    const resB = await defineInvoke(clientB.context, peerEcho)({ value: 'from-b' })
+    expect(resA).toEqual({ out: 'peer-0:from-a' })
+    expect(resB).toEqual({ out: 'peer-1:from-b' })
+
+    // Closing clientA aborts only clientA's pending server-side invoke, leaving clientB healthy.
+    const pendingOnA = defineInvoke(connectedPeers[0].context, serverPing)('ping-a')
+    defineInvokeHandler(clientB.context, serverPing, req => `ack:${req}`)
+
+    clientA.socket.close()
+    await expect(pendingOnA).rejects.toThrowError(/peer disconnected/i)
+
+    const ackB = await defineInvoke(connectedPeers[1].context, serverPing)('ping-b')
+    expect(ackB).toBe('ack:ping-b')
+    const resBAfterClose = await defineInvoke(clientB.context, peerEcho)({ value: 'still-alive' })
+    expect(resBAfterClose).toEqual({ out: 'peer-1:still-alive' })
   })
 })

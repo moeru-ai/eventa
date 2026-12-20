@@ -5,7 +5,7 @@ import type { HonoWsInvocableEventContext } from '.'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createGlobalHooks, createPeerHooks, wsConnectedEvent, wsDisconnectedEvent } from '.'
-import { defineEventa, defineInvoke, defineInvokeEventa, defineInvokeHandler } from '../../..'
+import { defineEventa, defineInvoke, defineInvokeEventa, defineInvokeHandler, defineStreamInvokeHandler } from '../../..'
 
 function createMockWSContext(): WSContext & { sentMessages: string[] } {
   const sentMessages: string[] = []
@@ -194,5 +194,192 @@ describe('hono websocket adapter', () => {
 
     expect(handler).toHaveBeenCalledOnce()
     expect(handler.mock.calls[0][0].body).toEqual({ msg: 'hello' })
+  })
+
+  it('routes global RPC responses, errors, and streams only to the requesting socket', async () => {
+    const { context, hooks } = createGlobalHooks()
+    const peerA = createMockWSContext()
+    const peerB = createMockWSContext()
+
+    hooks.onOpen?.(new Event('open'), peerA)
+    hooks.onOpen?.(new Event('open'), peerB)
+    peerA.sentMessages.length = 0
+    peerB.sentMessages.length = 0
+
+    // 1. Unary RPC response targets only peerA and exposes raw.ws
+    const echo = defineInvokeEventa<{ secret: string }, { in: string }>('test:hono:global:echo')
+    const seenSockets: unknown[] = []
+    defineInvokeHandler(context, echo, (req, options) => {
+      seenSockets.push(options?.raw?.ws)
+      return { secret: `for-${req.in}` }
+    })
+
+    hooks.onMessage?.(createMessageEvent(JSON.stringify({
+      deliveryId: 'hono-global-invoke-1',
+      hopsRemaining: 32,
+      eventa: {
+        id: echo.sendEvent.id,
+        type: echo.sendEvent.type,
+        body: { invokeId: 'inv-1', content: { in: 'alpha' } },
+      },
+    })), peerA)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(seenSockets).toEqual([peerA])
+    expect(peerA.sentMessages).toHaveLength(1)
+    expect(JSON.parse(peerA.sentMessages[0]).eventa.body).toEqual({ invokeId: 'inv-1', content: { secret: 'for-alpha' } })
+    expect(peerB.sentMessages).toHaveLength(0)
+
+    // 2. RPC error targets only peerA
+    peerA.sentMessages.length = 0
+    const failRpc = defineInvokeEventa<string, string>('test:hono:global:fail')
+    defineInvokeHandler(context, failRpc, () => {
+      throw new Error('private-failure')
+    })
+
+    hooks.onMessage?.(createMessageEvent(JSON.stringify({
+      deliveryId: 'hono-global-invoke-err',
+      hopsRemaining: 32,
+      eventa: {
+        id: failRpc.sendEvent.id,
+        type: failRpc.sendEvent.type,
+        body: { invokeId: 'inv-err', content: 'x' },
+      },
+    })), peerA)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(peerA.sentMessages).toHaveLength(1)
+    expect(JSON.parse(peerA.sentMessages[0]).eventa.id).toBe(`${failRpc.receiveEventError.id}-inv-err`)
+    expect(peerB.sentMessages).toHaveLength(0)
+
+    // 3. Stream RPC chunks and stream-end target only peerA
+    peerA.sentMessages.length = 0
+    const streamRpc = defineInvokeEventa<string, string>('test:hono:global:stream')
+    defineStreamInvokeHandler(context, streamRpc, async function* (req) {
+      yield `${req}-1`
+      yield `${req}-2`
+    })
+
+    hooks.onMessage?.(createMessageEvent(JSON.stringify({
+      deliveryId: 'hono-global-stream-1',
+      hopsRemaining: 32,
+      eventa: {
+        id: streamRpc.sendEvent.id,
+        type: streamRpc.sendEvent.type,
+        body: { invokeId: 'inv-stream', content: 'chunk' },
+      },
+    })), peerA)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(peerA.sentMessages).toHaveLength(3)
+    expect(peerB.sentMessages).toHaveLength(0)
+
+    // 4. Reply for a disconnected caller is dropped rather than broadcast
+    peerA.sentMessages.length = 0
+    const delayed = defineInvokeEventa<string, string>('test:hono:global:delayed')
+    let releaseHandler!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseHandler = resolve
+    })
+    defineInvokeHandler(context, delayed, async () => {
+      await gate
+      return 'late-secret'
+    })
+
+    hooks.onMessage?.(createMessageEvent(JSON.stringify({
+      deliveryId: 'hono-global-delayed',
+      hopsRemaining: 32,
+      eventa: {
+        id: delayed.sendEvent.id,
+        type: delayed.sendEvent.type,
+        body: { invokeId: 'inv-late', content: 'go' },
+      },
+    })), peerA)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    hooks.onClose?.(new CloseEvent('close'), peerA)
+    releaseHandler()
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(peerA.sentMessages).toHaveLength(0)
+    expect(peerB.sentMessages).toHaveLength(0)
+
+    // 5. Unscoped ReceiveEvent without raw.ws is dropped rather than broadcast
+    await context.emit(
+      { ...echo.receiveEvent, id: `${echo.receiveEvent.id}-unscoped` },
+      { invokeId: 'unscoped', content: { secret: 'no-leak' } },
+    )
+    expect(peerB.sentMessages).toHaveLength(0)
+  })
+
+  it('keeps concurrent peers isolated when peer hooks handle multiple sockets', async () => {
+    const echo = defineInvokeEventa<{ out: string }, { in: string }>('test:hono:multi-peer:echo')
+    const serverPing = defineInvokeEventa<string, string>('test:hono:multi-peer:ping')
+    const contexts: HonoWsInvocableEventContext[] = []
+
+    const { hooks } = createPeerHooks({
+      onContext(ctx) {
+        const index = contexts.length
+        contexts.push(ctx)
+        defineInvokeHandler(ctx, echo, req => ({ out: `peer-${index}:${req.in}` }))
+      },
+    })
+
+    const peerA = createMockWSContext()
+    const peerB = createMockWSContext()
+    hooks.onOpen?.(new Event('open'), peerA)
+    hooks.onOpen?.(new Event('open'), peerB)
+    peerA.sentMessages.length = 0
+    peerB.sentMessages.length = 0
+
+    hooks.onMessage?.(createMessageEvent(JSON.stringify({
+      deliveryId: 'hono-multi-peer-a',
+      hopsRemaining: 32,
+      eventa: {
+        id: echo.sendEvent.id,
+        type: echo.sendEvent.type,
+        body: { invokeId: 'a1', content: { in: 'hello-a' } },
+      },
+    })), peerA)
+    hooks.onMessage?.(createMessageEvent(JSON.stringify({
+      deliveryId: 'hono-multi-peer-b',
+      hopsRemaining: 32,
+      eventa: {
+        id: echo.sendEvent.id,
+        type: echo.sendEvent.type,
+        body: { invokeId: 'b1', content: { in: 'hello-b' } },
+      },
+    })), peerB)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(peerA.sentMessages).toHaveLength(1)
+    expect(JSON.parse(peerA.sentMessages[0]).eventa.body.content).toEqual({ out: 'peer-0:hello-a' })
+    expect(peerB.sentMessages).toHaveLength(1)
+    expect(JSON.parse(peerB.sentMessages[0]).eventa.body.content).toEqual({ out: 'peer-1:hello-b' })
+
+    const pendingA = defineInvoke(contexts[0], serverPing)('a')
+    const pendingB = defineInvoke(contexts[1], serverPing)('b')
+
+    hooks.onClose?.(new CloseEvent('close'), peerA)
+    await expect(pendingA).rejects.toThrowError(/hono websocket disconnected/i)
+
+    // peerB remains active and can still receive and reply.
+    peerB.sentMessages.length = 0
+    hooks.onMessage?.(createMessageEvent(JSON.stringify({
+      deliveryId: 'hono-multi-peer-b-after',
+      hopsRemaining: 32,
+      eventa: {
+        id: echo.sendEvent.id,
+        type: echo.sendEvent.type,
+        body: { invokeId: 'b2', content: { in: 'after-a-closed' } },
+      },
+    })), peerB)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    expect(peerB.sentMessages).toHaveLength(1)
+    expect(JSON.parse(peerB.sentMessages[0]).eventa.body.content).toEqual({ out: 'peer-1:after-a-closed' })
+
+    // Clean up pendingB so it doesn't linger.
+    hooks.onClose?.(new CloseEvent('close'), peerB)
+    await expect(pendingB).rejects.toThrowError(/hono websocket disconnected/i)
   })
 })

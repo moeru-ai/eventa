@@ -1,4 +1,4 @@
-import type { WSEvents } from 'hono/ws'
+import type { WSContext, WSEvents } from 'hono/ws'
 
 import type { CreateContextOptions } from '../../../context'
 import type { HonoWsInvocableEventContext, HonoWsRawEventOptions } from './shared'
@@ -33,15 +33,12 @@ export interface PeerHooksResult {
  *   `onOpen`, when Hono exposes the `WSContext`.
  */
 export function createPeerHooks(options: CreatePeerHooksOptions = {}): PeerHooksResult {
-  let context: HonoWsInvocableEventContext | undefined
-  let stopSending: (() => void) | undefined
+  const peers = new Map<WSContext, { context: HonoWsInvocableEventContext, stopSending: () => void }>()
 
   const hooks: WSEvents = {
     onOpen(event, ws) {
       const ctx = createBaseContext<undefined, HonoWsRawEventOptions>(options.context)
-      context = ctx
-
-      stopSending = ctx.on(and(
+      const stopSending = ctx.on(and(
         matchBy(eventa => !('_flowDirection' in eventa) || !eventa._flowDirection || eventa._flowDirection === EventaFlowDirection.Outbound),
         matchBy('*'),
       ), (eventa) => {
@@ -51,48 +48,52 @@ export function createPeerHooks(options: CreatePeerHooksOptions = {}): PeerHooks
         }
       })
 
-      void ctx.emit(wsConnectedEvent, undefined, { raw: { open: event } }).catch(emitError => console.error('Failed to emit Hono WebSocket open event:', emitError))
+      peers.set(ws, { context: ctx, stopSending })
+      void ctx.emit(wsConnectedEvent, undefined, { raw: { open: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket open event:', emitError))
       options.onContext?.(ctx)
     },
 
-    onMessage(event) {
-      if (!context) {
+    onMessage(event, ws) {
+      const entry = peers.get(ws)
+      if (!entry) {
         return
       }
-      const currentContext = context
+      const currentContext = entry.context
 
       void readMessageText(event.data)
         .then(message => restoreInner(JSON.parse(message)))
         .then(
-          inner => currentContext.emit(inner.eventa, inner.eventa.body, { raw: { message: event } }),
+          inner => currentContext.emit(inner.eventa, inner.eventa.body, { raw: { message: event, ws } }),
           (error) => {
             console.error('Failed to parse WebSocket message:', error)
-            return currentContext.emit(wsErrorEvent, { error }, { raw: { message: event } })
+            return currentContext.emit(wsErrorEvent, { error }, { raw: { message: event, ws } })
           },
         )
         .catch(emitError => console.error('Failed to emit Hono WebSocket message:', emitError))
     },
 
-    onClose(event) {
-      if (!context) {
+    onClose(event, ws) {
+      const entry = peers.get(ws)
+      if (!entry) {
         return
       }
 
-      stopSending?.()
-      context.abort(new Error('eventa: invoke cancelled, hono websocket disconnected'))
-      void context.emit(wsDisconnectedEvent, undefined, { raw: { close: event } }).catch(emitError => console.error('Failed to emit Hono WebSocket close event:', emitError))
-      context = undefined
-      stopSending = undefined
+      peers.delete(ws)
+      entry.stopSending()
+      entry.context.abort(new Error('eventa: invoke cancelled, hono websocket disconnected'))
+      void entry.context.emit(wsDisconnectedEvent, undefined, { raw: { close: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket close event:', emitError))
     },
 
-    onError(event) {
-      if (!context) {
+    onError(event, ws) {
+      const entry = peers.get(ws)
+      if (!entry) {
         return
       }
 
-      stopSending?.()
-      context.abort(new Error('eventa: invoke cancelled, hono websocket error'))
-      void context.emit(wsErrorEvent, { error: event }, { raw: { error: event } }).catch(emitError => console.error('Failed to emit Hono WebSocket error event:', emitError))
+      peers.delete(ws)
+      entry.stopSending()
+      entry.context.abort(new Error('eventa: invoke cancelled, hono websocket error'))
+      void entry.context.emit(wsErrorEvent, { error: event }, { raw: { error: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket error event:', emitError))
     },
   }
 
