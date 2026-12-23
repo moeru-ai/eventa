@@ -190,8 +190,8 @@ catalogs:
       specifier: ^3.0.2
       version: 3.0.2
     '@moeru/std':
-      specifier: 0.1.0-beta.20
-      version: 0.1.0-beta.20
+      specifier: 0.1.0-beta.21
+      version: 0.1.0-beta.21
     '@tauri-apps/api':
       specifier: ^2.13.0
       version: 2.13.0
@@ -281,7 +281,7 @@ importers:
         version: 3.0.2(electron@41.5.0)
       '@moeru/std':
         specifier: 'catalog:'
-        version: 0.1.0-beta.20
+        version: 0.1.0-beta.21
       '@tauri-apps/api':
         specifier: 'catalog:'
         version: 2.13.0
@@ -751,8 +751,8 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@moeru/std@0.1.0-beta.20':
-    resolution: {integrity: sha512-09Nunc5dLT0+oAaLV18nIGHLkQO3LOUGOpGcQ2VIFTqWybJojT9geawhTVtuclYcJtIApgIt+3BLWI1K9dYpFw==}
+  '@moeru/std@0.1.0-beta.21':
+    resolution: {integrity: sha512-ZhVomUEBx6RbD3OtspNN5+ew8GAwhkz1CRoKkIDG/U0PojOjh7HI/RHVSS2ABmry4eryKofzne/0yIZIHL6Xig==}
 
   '@ota-meshi/ast-token-store@0.3.0':
     resolution: {integrity: sha512-XRO0zi2NIUKq2lUk3T1ecFSld1fMWRKE6naRFGkgkdeosx7IslyUKNv5Dcb5PJTja9tHJoFu0v/7yEpAkrkrTg==}
@@ -3324,7 +3324,7 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@moeru/std@0.1.0-beta.20': {}
+  '@moeru/std@0.1.0-beta.21': {}
 
   '@ota-meshi/ast-token-store@0.3.0': {}
 
