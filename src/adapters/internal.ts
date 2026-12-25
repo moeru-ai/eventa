@@ -74,6 +74,11 @@ function isLegacyAdapterValue(value: unknown): value is LegacyAdapterValue {
     && legacy.payload.id === legacy.type
 }
 
+/** Checks whether a transport payload matches either the current EventaInner or legacy beta.13 shape. */
+export function isAdapterInner(value: unknown): boolean {
+  return isEventaInner(value) || isLegacyAdapterValue(value)
+}
+
 /** Adds the beta.13 fields without changing the EventaInner fields. */
 export function createAdapterInner<T>(inner: EventaInner<T>): EventaInner<T> & LegacyAdapterValue<T> {
   return {
