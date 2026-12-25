@@ -76,32 +76,48 @@ export function createPeerContext(peer: Peer, options?: H3PeerAdapterOptions): {
 
 export interface PeerContext { peer: Peer, context: EventContext<undefined, { raw: { message: Message } }> }
 
-export function createPeerHooks(options?: H3PeerAdapterOptions): { hooks: Partial<Hooks>, untilLeastOneConnected: Promise<PeerContext> } {
-  let resolve: (value: PeerContext) => void
-  const untilLeastOneConnected = new Promise<PeerContext>((r) => {
-    resolve = r
+/** Options for {@link createPeerHooks}. */
+export interface H3PeerHooksOptions extends H3PeerAdapterOptions {
+  /** Called when a peer opens and its isolated Eventa context is ready. */
+  onContext?: (peerContext: PeerContext) => void
+}
+
+export function createPeerHooks(options?: H3PeerHooksOptions): { hooks: Partial<Hooks>, untilLeastOneConnected: Promise<PeerContext> } {
+  let resolveFirst: ((value: PeerContext) => void) | undefined
+  const untilLeastOneConnected = new Promise<PeerContext>((resolve) => {
+    resolveFirst = resolve
   })
-  // NOTICE:
-  // These hook references are replaced when another peer connects, so this
-  // helper serves only the most recently opened peer. Multi-peer ownership
-  // requires a peer-id keyed registry and a different connection API.
-  // Source/context: crossws exposes one shared hook set for all connected peers.
-  // Remove this notice when createPeerHooks owns such a registry.
-  let message: Hooks['message'] | undefined
-  let close: Hooks['close'] | undefined
-  let error: Hooks['error'] | undefined
+  const peerHooks = new Map<string, Pick<Hooks, 'message' | 'close' | 'error'>>()
 
   const hooks: Pick<Hooks, 'open' | 'message' | 'close' | 'error'> = {
     open: (peer) => {
-      const peerContext = createPeerContext(peer, options)
-      message = peerContext.hooks.message
-      close = peerContext.hooks.close
-      error = peerContext.hooks.error
-      resolve({ peer, context: peerContext.context })
+      const peerContext = createPeerContext(peer, options?.context ? { context: options.context } : undefined)
+      const entry: PeerContext = { peer, context: peerContext.context }
+      peerHooks.set(peer.id, peerContext.hooks)
+      options?.onContext?.(entry)
+      if (resolveFirst) {
+        const resolve = resolveFirst
+        resolveFirst = undefined
+        resolve(entry)
+      }
     },
-    message: (peer, msg) => message?.(peer, msg),
-    close: (peer, details) => close?.(peer, details),
-    error: (peer, err) => error?.(peer, err),
+    message: (peer, msg) => peerHooks.get(peer.id)?.message?.(peer, msg),
+    close: (peer, details) => {
+      const entry = peerHooks.get(peer.id)
+      if (!entry) {
+        return
+      }
+      peerHooks.delete(peer.id)
+      return entry.close?.(peer, details)
+    },
+    error: (peer, err) => {
+      const entry = peerHooks.get(peer.id)
+      if (!entry) {
+        return
+      }
+      peerHooks.delete(peer.id)
+      return entry.error?.(peer, err)
+    },
   }
 
   return { hooks, untilLeastOneConnected }
