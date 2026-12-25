@@ -8,8 +8,8 @@ import type {
 } from './invoke-shared'
 
 import { defineEventa, nanoid } from './eventa'
-import { InvokeState } from './invoke-state'
-import { createAbortError, isAsyncIterable, isReadableStream } from './utils'
+import { ensureReadableStreamAsyncIterable, InvokeState } from './invoke-state'
+import { createAbortError, isAsyncIterable, isReadableStream, toAsyncIterable } from './utils'
 
 /**
  * Create a stream invoke function (client side).
@@ -77,7 +77,7 @@ export function defineStreamInvoke<
       void clientCtx.emit(event.sendEventAbort, { invokeId, content: reason }, requestEmitOptions).catch(() => void 0)
     }
 
-    const stream = new ReadableStream<Res>({
+    const stream = ensureReadableStreamAsyncIterable(new ReadableStream<Res>({
       start(controller) {
         cleanup = () => {
           clientCtx.off(invokeReceiveEvent)
@@ -165,7 +165,7 @@ export function defineStreamInvoke<
         }
         cleanup()
       },
-    })
+    }))
 
     if (stopped) {
       return stream
@@ -185,7 +185,7 @@ export function defineStreamInvoke<
         try {
           // Context emits are unordered across calls. Await each frame here so
           // this invocation's chunks cannot be overtaken by its end frame.
-          for await (const chunk of req) {
+          for await (const chunk of toAsyncIterable(req)) {
             if (stopped) {
               return
             }

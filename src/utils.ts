@@ -30,6 +30,59 @@ export function isReadableStream<T>(obj?: unknown | null): obj is ReadableStream
   )
 }
 
+async function* iterateReadableStream<T>(stream: ReadableStream<T>): AsyncIterableIterator<T> {
+  const reader = stream.getReader()
+  let shouldCancel = false
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) {
+        return
+      }
+
+      shouldCancel = true
+      yield value
+      shouldCancel = false
+    }
+  }
+  finally {
+    if (shouldCancel) {
+      try {
+        await reader.cancel()
+      }
+      catch {
+        // Ignore cancel failures so the reader lock is always released.
+      }
+    }
+    reader.releaseLock()
+  }
+}
+
+/**
+ * Converts a `ReadableStream` or `AsyncIterable` into an `AsyncIterable`.
+ *
+ * When the runtime does not implement `ReadableStream.prototype[Symbol.asyncIterator]`,
+ * this falls back to a `getReader()`-based async iterator that cancels and releases
+ * the reader lock on completion, error, or early exit.
+ *
+ * @param source Stream or async iterable to consume.
+ * @returns An `AsyncIterable` yielding values from `source`.
+ */
+export function toAsyncIterable<T>(source: ReadableStream<T> | AsyncIterable<T>): AsyncIterable<T> {
+  if (typeof (source as Partial<AsyncIterable<T>>)[Symbol.asyncIterator] === 'function') {
+    return source as AsyncIterable<T>
+  }
+
+  if (isReadableStream<T>(source)) {
+    return {
+      [Symbol.asyncIterator]: () => iterateReadableStream(source),
+    }
+  }
+
+  throw new TypeError('Value is neither an AsyncIterable nor a ReadableStream')
+}
+
 export function createAbortError(reason?: unknown): Error {
   if (reason instanceof Error && reason.name === 'AbortError') {
     return reason
