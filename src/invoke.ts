@@ -5,7 +5,7 @@ import type { InvokeEventa, InvokeHandlerEventa, ReceiveEvent, ReceiveEventError
 import { defineEventa, nanoid } from './eventa'
 import { isReceiveEvent } from './invoke-shared'
 import { InvokeState } from './invoke-state'
-import { createAbortError, isAsyncIterable, isReadableStream } from './utils'
+import { createAbortError, isAsyncIterable, isReadableStream, toAsyncIterable } from './utils'
 
 type IsInvokeRequestOptional<EC extends EventContext<any, any>>
   = EC extends EventContext<infer E, any>
@@ -312,7 +312,7 @@ export function defineInvoke<
           try {
             // Context emits are unordered across calls. Await each frame here so
             // this invocation's chunks cannot be overtaken by its end frame.
-            for await (const chunk of req) {
+            for await (const chunk of toAsyncIterable(req)) {
               // If aborted already, no further emits
               if (signal?.aborted) {
                 return

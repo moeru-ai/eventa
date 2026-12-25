@@ -441,6 +441,168 @@ describe('invoke', () => {
     await handlerSettled
     expect(handlerError).toBe(failure)
   })
+
+  it('supports streamed requests via for-await when ReadableStream.prototype[Symbol.asyncIterator] is missing', async () => {
+    const proto = ReadableStream.prototype as unknown as Record<PropertyKey, unknown>
+    const descriptor = Object.getOwnPropertyDescriptor(proto, Symbol.asyncIterator)
+    delete proto[Symbol.asyncIterator]
+
+    try {
+      const ctx = createContext()
+      const events = defineInvokeEventa<number, ReadableStream<number>>('invoke:no-native-async-iterator')
+      let receivedStream: ReadableStream<number> | undefined
+
+      defineInvokeHandler(ctx, events, async (payload) => {
+        receivedStream = payload
+        let sum = 0
+        for await (const value of payload) {
+          sum += value
+        }
+        return sum
+      })
+
+      const invoke = defineInvoke(ctx, events)
+      const input = new ReadableStream<number>({
+        start(controller) {
+          controller.enqueue(10)
+          controller.enqueue(20)
+          controller.enqueue(30)
+          controller.close()
+        },
+      })
+
+      expect(await invoke(input)).toBe(60)
+      expect(receivedStream).toBeInstanceOf(ReadableStream)
+      expect(receivedStream?.locked).toBe(false)
+      expect(input.locked).toBe(false)
+    }
+    finally {
+      if (descriptor) {
+        Object.defineProperty(proto, Symbol.asyncIterator, descriptor)
+      }
+    }
+  })
+
+  it('releases reader lock on early break and preserves getReader when ReadableStream.prototype[Symbol.asyncIterator] is missing', async () => {
+    const proto = ReadableStream.prototype as unknown as Record<PropertyKey, unknown>
+    const descriptor = Object.getOwnPropertyDescriptor(proto, Symbol.asyncIterator)
+    delete proto[Symbol.asyncIterator]
+
+    try {
+      const ctx = createContext()
+      const breakEvents = defineInvokeEventa<number[], ReadableStream<number>>('invoke:no-native-async-iterator-break')
+      let breakStream: ReadableStream<number> | undefined
+
+      defineInvokeHandler(ctx, breakEvents, async (payload) => {
+        breakStream = payload
+        const seen: number[] = []
+        for await (const value of payload) {
+          seen.push(value)
+          if (seen.length === 2) {
+            break
+          }
+        }
+        return seen
+      })
+
+      const input1 = new ReadableStream<number>({
+        start(controller) {
+          controller.enqueue(1)
+          controller.enqueue(2)
+          controller.enqueue(3)
+          controller.close()
+        },
+      })
+
+      expect(await defineInvoke(ctx, breakEvents)(input1)).toEqual([1, 2])
+      expect(breakStream).toBeInstanceOf(ReadableStream)
+      expect(breakStream?.locked).toBe(false)
+
+      const readerEvents = defineInvokeEventa<number[], ReadableStream<number>>('invoke:no-native-async-iterator-reader')
+      defineInvokeHandler(ctx, readerEvents, async (payload) => {
+        const reader = payload.getReader()
+        const seen: number[] = []
+        try {
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) {
+              break
+            }
+            seen.push(value)
+          }
+        }
+        finally {
+          reader.releaseLock()
+        }
+        return seen
+      })
+
+      const input2 = new ReadableStream<number>({
+        start(controller) {
+          controller.enqueue(4)
+          controller.enqueue(5)
+          controller.close()
+        },
+      })
+
+      expect(await defineInvoke(ctx, readerEvents)(input2)).toEqual([4, 5])
+    }
+    finally {
+      if (descriptor) {
+        Object.defineProperty(proto, Symbol.asyncIterator, descriptor)
+      }
+    }
+  })
+
+  it('supports AsyncIterable sender and propagates request stream errors when ReadableStream.prototype[Symbol.asyncIterator] is missing', async () => {
+    const proto = ReadableStream.prototype as unknown as Record<PropertyKey, unknown>
+    const descriptor = Object.getOwnPropertyDescriptor(proto, Symbol.asyncIterator)
+    delete proto[Symbol.asyncIterator]
+
+    try {
+      const ctx = createContext()
+      const events = defineInvokeEventa<number, AsyncIterable<number>>('invoke:no-native-async-iterator-source-error')
+      const failure = new Error('stream source failed')
+      let handlerError: unknown
+      let receivedStream: ReadableStream<number> | undefined
+      let settleHandler!: () => void
+      const handlerSettled = new Promise<void>((resolve) => {
+        settleHandler = resolve
+      })
+
+      defineInvokeHandler(ctx, events, async (payload) => {
+        receivedStream = payload as unknown as ReadableStream<number>
+        try {
+          for await (const _value of payload) {
+            // Drain until the stream errors.
+          }
+        }
+        catch (error) {
+          handlerError = error
+        }
+        finally {
+          settleHandler()
+        }
+        return 0
+      })
+
+      const request = (async function* () {
+        yield 1
+        throw failure
+      }())
+
+      await expect(defineInvoke(ctx, events)(request)).rejects.toBe(failure)
+      await handlerSettled
+      expect(handlerError).toBe(failure)
+      expect(receivedStream).toBeInstanceOf(ReadableStream)
+      expect(receivedStream?.locked).toBe(false)
+    }
+    finally {
+      if (descriptor) {
+        Object.defineProperty(proto, Symbol.asyncIterator, descriptor)
+      }
+    }
+  })
 })
 
 describe('invoke-type-safety', () => {

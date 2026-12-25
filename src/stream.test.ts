@@ -672,4 +672,92 @@ describe('stream', () => {
     off()
     link.dispose()
   })
+
+  it('supports bidirectional streaming via for-await when ReadableStream.prototype[Symbol.asyncIterator] is missing', async () => {
+    const proto = ReadableStream.prototype as unknown as Record<PropertyKey, unknown>
+    const descriptor = Object.getOwnPropertyDescriptor(proto, Symbol.asyncIterator)
+    delete proto[Symbol.asyncIterator]
+
+    try {
+      const ctx = createContext()
+      const events = defineInvokeEventa<number, ReadableStream<number>>('stream:no-native-async-iterator')
+      let receivedStream: ReadableStream<number> | undefined
+
+      defineStreamInvokeHandler(ctx, events, async function* (payload) {
+        receivedStream = payload
+        for await (const value of payload) {
+          yield value * 2
+        }
+      })
+
+      const input = new ReadableStream<number>({
+        start(controller) {
+          controller.enqueue(1)
+          controller.enqueue(2)
+          controller.enqueue(3)
+          controller.close()
+        },
+      })
+
+      const responseStream = defineStreamInvoke(ctx, events)(input)
+      const outputs: number[] = []
+      for await (const value of responseStream) {
+        outputs.push(value)
+      }
+
+      expect(outputs).toEqual([2, 4, 6])
+      expect(receivedStream).toBeInstanceOf(ReadableStream)
+      expect(receivedStream?.locked).toBe(false)
+      expect(responseStream).toBeInstanceOf(ReadableStream)
+      expect(responseStream.locked).toBe(false)
+      expect(input.locked).toBe(false)
+    }
+    finally {
+      if (descriptor) {
+        Object.defineProperty(proto, Symbol.asyncIterator, descriptor)
+      }
+    }
+  })
+
+  it('cancels response stream and notifies abort on early break when ReadableStream.prototype[Symbol.asyncIterator] is missing', async () => {
+    const proto = ReadableStream.prototype as unknown as Record<PropertyKey, unknown>
+    const descriptor = Object.getOwnPropertyDescriptor(proto, Symbol.asyncIterator)
+    delete proto[Symbol.asyncIterator]
+
+    try {
+      const ctx = createContext()
+      const events = defineInvokeEventa<number, number>('stream:no-native-async-iterator-break')
+      let handlerAborted = false
+
+      defineStreamInvokeHandler(ctx, events, async function* (count, options) {
+        options?.abortController?.signal.addEventListener('abort', () => {
+          handlerAborted = true
+        }, { once: true })
+
+        for (let i = 1; i <= count; i++) {
+          yield i
+          await sleep(10)
+        }
+      })
+
+      const responseStream = defineStreamInvoke(ctx, events)(10)
+      const outputs: number[] = []
+      for await (const value of responseStream) {
+        outputs.push(value)
+        if (outputs.length === 2) {
+          break
+        }
+      }
+
+      await sleep(0)
+      expect(outputs).toEqual([1, 2])
+      expect(responseStream.locked).toBe(false)
+      expect(handlerAborted).toBe(true)
+    }
+    finally {
+      if (descriptor) {
+        Object.defineProperty(proto, Symbol.asyncIterator, descriptor)
+      }
+    }
+  })
 })

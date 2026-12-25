@@ -1,4 +1,19 @@
-import { createAbortError } from './utils'
+import { createAbortError, toAsyncIterable } from './utils'
+
+export function ensureReadableStreamAsyncIterable<T>(stream: ReadableStream<T>): ReadableStream<T> {
+  if (typeof (stream as Partial<AsyncIterable<T>>)[Symbol.asyncIterator] === 'function') {
+    return stream
+  }
+
+  const fallbackIterable = toAsyncIterable(stream)
+  Object.defineProperty(stream, Symbol.asyncIterator, {
+    configurable: true,
+    writable: true,
+    value: () => fallbackIterable[Symbol.asyncIterator](),
+  })
+
+  return stream
+}
 
 interface InvokeCancelState {
   materialized: boolean
@@ -98,11 +113,11 @@ export class InvokeState<Req> {
     }
 
     let controller!: ReadableStreamDefaultController<Req>
-    const stream = new ReadableStream<Req>({
+    const stream = ensureReadableStreamAsyncIterable(new ReadableStream<Req>({
       start(value) {
         controller = value
       },
-    })
+    }))
     this.streamControllers.set(invokeId, controller)
     return { controller, stream }
   }
