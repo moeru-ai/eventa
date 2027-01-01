@@ -1,7 +1,8 @@
-import type { WSContext, WSEvents } from 'hono/ws'
+import type { WSEvents } from 'hono/ws'
 
 import type { HonoWsInvocableEventContext } from '.'
 
+import { WSContext } from 'hono/ws'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createGlobalHooks, createPeerHooks, wsConnectedEvent, wsDisconnectedEvent } from '.'
@@ -25,6 +26,25 @@ function createMockWSContext(): WSContext & { sentMessages: string[] } {
 
 function createMessageEvent(data: string): Parameters<NonNullable<WSEvents['onMessage']>>[0] {
   return { data } as Parameters<NonNullable<WSEvents['onMessage']>>[0]
+}
+
+/**
+ * Simulates one `@hono/bun` connection: `raw` is stable for the connection,
+ * while every event receives a newly allocated `WSContext` around it.
+ */
+function createMockBunConnection() {
+  const sentMessages: string[] = []
+  const raw = { send: (data: string) => void sentMessages.push(data) }
+
+  return {
+    sentMessages,
+    nextWSContext: () => new WSContext({
+      send: data => raw.send(data as string),
+      close: () => {},
+      raw,
+      readyState: 1,
+    }),
+  }
 }
 
 describe('hono websocket adapter', () => {
@@ -381,5 +401,126 @@ describe('hono websocket adapter', () => {
     // Clean up pendingB so it doesn't linger.
     hooks.onClose?.(new CloseEvent('close'), peerB)
     await expect(pendingB).rejects.toThrowError(/hono websocket disconnected/i)
+  })
+
+  // ROOT CAUSE:
+  //
+  // `@hono/bun` allocates a new `WSContext` for every event of a connection.
+  // Keying connections by `WSContext` made every lookup after `onOpen` miss, so
+  // RPC replies were dropped and closed peers were never cleaned up. Only
+  // `ws.raw` is stable for the lifetime of a connection.
+  describe('when the runtime allocates a new WSContext per event', () => {
+    const echo = defineInvokeEventa<string, string>('test:hono:per-event-ws-context:echo')
+
+    function createEchoMessage(invokeId: string) {
+      return createMessageEvent(JSON.stringify({
+        deliveryId: `hono-per-event-${invokeId}`,
+        hopsRemaining: 32,
+        eventa: {
+          id: echo.sendEvent.id,
+          type: echo.sendEvent.type,
+          body: { invokeId, content: invokeId },
+        },
+      }))
+    }
+
+    function readReplies(connection: { sentMessages: string[] }) {
+      return connection.sentMessages
+        .map(message => JSON.parse(message).eventa)
+        .filter(eventa => eventa.id.startsWith(echo.receiveEvent.id))
+        .map(eventa => eventa.body.content)
+    }
+
+    // Holds every request until released, so calls overlap and settle in any order.
+    function createHeldEchoHandler() {
+      const releases = new Map<string, () => void>()
+      const handler = async (req: string) => {
+        await new Promise<void>(resolve => releases.set(req, resolve))
+        return `reply-${req}`
+      }
+      return { handler, releases }
+    }
+
+    it('routes overlapping global RPC replies to the caller and forgets closed sockets', async () => {
+      const { context, hooks } = createGlobalHooks()
+      const { handler, releases } = createHeldEchoHandler()
+      defineInvokeHandler(context, echo, handler)
+
+      const a = createMockBunConnection()
+      const b = createMockBunConnection()
+      hooks.onOpen?.(new Event('open'), a.nextWSContext())
+      hooks.onOpen?.(new Event('open'), b.nextWSContext())
+      hooks.onMessage?.(createEchoMessage('a'), a.nextWSContext())
+      hooks.onMessage?.(createEchoMessage('b'), b.nextWSContext())
+      hooks.onMessage?.(createEchoMessage('a-late'), a.nextWSContext())
+      await vi.waitFor(() => expect(releases.size).toBe(3))
+
+      releases.get('b')!()
+      await vi.waitFor(() => expect(readReplies(b)).toEqual(['reply-b']))
+      releases.get('a')!()
+      await vi.waitFor(() => expect(readReplies(a)).toEqual(['reply-a']))
+      expect(readReplies(b)).toEqual(['reply-b'])
+
+      hooks.onClose?.(new CloseEvent('close'), a.nextWSContext())
+      a.sentMessages.length = 0
+      b.sentMessages.length = 0
+      releases.get('a-late')!()
+      await new Promise(resolve => setTimeout(resolve, 20))
+      await context.emit(defineEventa('test:hono:per-event-ws-context:broadcast'), undefined)
+
+      expect(a.sentMessages).toHaveLength(0)
+      expect(readReplies(b)).toEqual([])
+      expect(b.sentMessages).toHaveLength(1)
+    })
+
+    it('keeps peer contexts isolated and aborts only the closed one', async () => {
+      const contexts: HonoWsInvocableEventContext[] = []
+      const { handler, releases } = createHeldEchoHandler()
+      const { hooks } = createPeerHooks({
+        onContext(ctx) {
+          contexts.push(ctx)
+          defineInvokeHandler(ctx, echo, handler)
+        },
+      })
+
+      const a = createMockBunConnection()
+      const b = createMockBunConnection()
+      hooks.onOpen?.(new Event('open'), a.nextWSContext())
+      hooks.onOpen?.(new Event('open'), b.nextWSContext())
+      hooks.onMessage?.(createEchoMessage('a'), a.nextWSContext())
+      hooks.onMessage?.(createEchoMessage('b'), b.nextWSContext())
+      await vi.waitFor(() => expect(releases.size).toBe(2))
+
+      releases.get('b')!()
+      await vi.waitFor(() => expect(readReplies(b)).toEqual(['reply-b']))
+      releases.get('a')!()
+      await vi.waitFor(() => expect(readReplies(a)).toEqual(['reply-a']))
+      expect(readReplies(b)).toEqual(['reply-b'])
+
+      const disconnected = vi.fn()
+      contexts[0].on(wsDisconnectedEvent, disconnected)
+      hooks.onClose?.(new CloseEvent('close'), a.nextWSContext())
+      expect(disconnected).toHaveBeenCalledOnce()
+      expect(contexts.map(ctx => ctx.signal.aborted)).toEqual([true, false])
+
+      hooks.onError?.(new Event('error'), b.nextWSContext())
+      expect(contexts[1].signal.aborted).toBe(true)
+    })
+  })
+
+  it('identifies a connection by its WSContext when the runtime exposes no raw socket', async () => {
+    const { context, hooks } = createGlobalHooks()
+    const peerA = Object.assign(createMockWSContext(), { raw: undefined })
+    const peerB = Object.assign(createMockWSContext(), { raw: undefined })
+    hooks.onOpen?.(new Event('open'), peerA)
+    hooks.onOpen?.(new Event('open'), peerB)
+    hooks.onClose?.(new CloseEvent('close'), peerA)
+    peerA.sentMessages.length = 0
+    peerB.sentMessages.length = 0
+
+    await context.emit(defineEventa('test:hono:no-raw'), undefined)
+
+    expect(peerA.sentMessages).toHaveLength(0)
+    expect(peerB.sentMessages).toHaveLength(1)
   })
 })

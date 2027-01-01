@@ -7,7 +7,7 @@ import { createContext as createBaseContext } from '../../../context'
 import { and, EventaFlowDirection, matchBy } from '../../../eventa'
 import { isReceiveEvent } from '../../../invoke-shared'
 import { createOutboundInner, restoreInner } from '../../internal'
-import { readMessageText } from './internal'
+import { getConnectionKey, readMessageText } from './internal'
 import { wsConnectedEvent, wsDisconnectedEvent, wsErrorEvent } from './shared'
 
 export interface GlobalHooksResult {
@@ -35,7 +35,7 @@ export interface CreateGlobalHooksOptions {
  */
 export function createGlobalHooks(options: CreateGlobalHooksOptions = {}): GlobalHooksResult {
   const context = createBaseContext<undefined, HonoWsRawEventOptions>(options.context)
-  const peers = new Set<WSContext>()
+  const peers = new Map<unknown, WSContext>()
 
   context.on(and(
     matchBy(event => !('_flowDirection' in event) || !event._flowDirection || event._flowDirection === EventaFlowDirection.Outbound),
@@ -50,25 +50,25 @@ export function createGlobalHooks(options: CreateGlobalHooksOptions = {}): Globa
     if (isReceiveEvent(event)) {
       // RPC responses, errors, and stream-end frames belong only to the
       // requesting socket and must never broadcast to unrelated peers.
-      if (targetWs && peers.has(targetWs)) {
+      if (targetWs && peers.has(getConnectionKey(targetWs))) {
         targetWs.send(data)
       }
       return
     }
     if (targetWs) {
-      if (peers.has(targetWs)) {
+      if (peers.has(getConnectionKey(targetWs))) {
         targetWs.send(data)
       }
       return
     }
-    for (const peer of peers) {
+    for (const peer of peers.values()) {
       peer.send(data)
     }
   })
 
   const hooks: WSEvents = {
     onOpen(event, ws) {
-      peers.add(ws)
+      peers.set(getConnectionKey(ws), ws)
       void context.emit(wsConnectedEvent, undefined, { raw: { open: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket open event:', emitError))
     },
 
@@ -86,7 +86,7 @@ export function createGlobalHooks(options: CreateGlobalHooksOptions = {}): Globa
     },
 
     onClose(event, ws) {
-      peers.delete(ws)
+      peers.delete(getConnectionKey(ws))
       void context.emit(wsDisconnectedEvent, undefined, { raw: { close: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket close event:', emitError))
     },
 

@@ -1,4 +1,4 @@
-import type { WSContext, WSEvents } from 'hono/ws'
+import type { WSEvents } from 'hono/ws'
 
 import type { CreateContextOptions } from '../../../context'
 import type { HonoWsInvocableEventContext, HonoWsRawEventOptions } from './shared'
@@ -6,7 +6,7 @@ import type { HonoWsInvocableEventContext, HonoWsRawEventOptions } from './share
 import { createContext as createBaseContext } from '../../../context'
 import { and, EventaFlowDirection, matchBy } from '../../../eventa'
 import { createOutboundInner, restoreInner } from '../../internal'
-import { readMessageText } from './internal'
+import { getConnectionKey, readMessageText } from './internal'
 import { wsConnectedEvent, wsDisconnectedEvent, wsErrorEvent } from './shared'
 
 export interface CreatePeerHooksOptions {
@@ -33,7 +33,7 @@ export interface PeerHooksResult {
  *   `onOpen`, when Hono exposes the `WSContext`.
  */
 export function createPeerHooks(options: CreatePeerHooksOptions = {}): PeerHooksResult {
-  const peers = new Map<WSContext, { context: HonoWsInvocableEventContext, stopSending: () => void }>()
+  const peers = new Map<unknown, { context: HonoWsInvocableEventContext, stopSending: () => void }>()
 
   const hooks: WSEvents = {
     onOpen(event, ws) {
@@ -48,13 +48,13 @@ export function createPeerHooks(options: CreatePeerHooksOptions = {}): PeerHooks
         }
       })
 
-      peers.set(ws, { context: ctx, stopSending })
+      peers.set(getConnectionKey(ws), { context: ctx, stopSending })
       void ctx.emit(wsConnectedEvent, undefined, { raw: { open: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket open event:', emitError))
       options.onContext?.(ctx)
     },
 
     onMessage(event, ws) {
-      const entry = peers.get(ws)
+      const entry = peers.get(getConnectionKey(ws))
       if (!entry) {
         return
       }
@@ -73,24 +73,24 @@ export function createPeerHooks(options: CreatePeerHooksOptions = {}): PeerHooks
     },
 
     onClose(event, ws) {
-      const entry = peers.get(ws)
+      const entry = peers.get(getConnectionKey(ws))
       if (!entry) {
         return
       }
 
-      peers.delete(ws)
+      peers.delete(getConnectionKey(ws))
       entry.stopSending()
       entry.context.abort(new Error('eventa: invoke cancelled, hono websocket disconnected'))
       void entry.context.emit(wsDisconnectedEvent, undefined, { raw: { close: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket close event:', emitError))
     },
 
     onError(event, ws) {
-      const entry = peers.get(ws)
+      const entry = peers.get(getConnectionKey(ws))
       if (!entry) {
         return
       }
 
-      peers.delete(ws)
+      peers.delete(getConnectionKey(ws))
       entry.stopSending()
       entry.context.abort(new Error('eventa: invoke cancelled, hono websocket error'))
       void entry.context.emit(wsErrorEvent, { error: event }, { raw: { error: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket error event:', emitError))
