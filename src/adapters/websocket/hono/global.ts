@@ -5,8 +5,9 @@ import type { HonoWsEventContext, HonoWsRawEventOptions } from './shared'
 
 import { createContext as createBaseContext } from '../../../context'
 import { and, EventaFlowDirection, matchBy } from '../../../eventa'
+import { isReceiveEvent } from '../../../invoke-shared'
 import { createOutboundInner, restoreInner } from '../../internal'
-import { readMessageText } from './internal'
+import { getConnectionKey, readMessageText } from './internal'
 import { wsConnectedEvent, wsDisconnectedEvent, wsErrorEvent } from './shared'
 
 export interface GlobalHooksResult {
@@ -34,48 +35,63 @@ export interface CreateGlobalHooksOptions {
  */
 export function createGlobalHooks(options: CreateGlobalHooksOptions = {}): GlobalHooksResult {
   const context = createBaseContext<undefined, HonoWsRawEventOptions>(options.context)
-  const peers = new Set<WSContext>()
+  const peers = new Map<unknown, WSContext>()
 
   context.on(and(
     matchBy(event => !('_flowDirection' in event) || !event._flowDirection || event._flowDirection === EventaFlowDirection.Outbound),
     matchBy('*'),
-  ), (event) => {
+  ), (event, callOptions) => {
     const inner = createOutboundInner(event)
     if (!inner) {
       return
     }
     const data = JSON.stringify(inner)
-    for (const peer of peers) {
+    const targetWs = callOptions?.raw?.ws
+    if (isReceiveEvent(event)) {
+      // RPC responses, errors, and stream-end frames belong only to the
+      // requesting socket and must never broadcast to unrelated peers.
+      if (targetWs && peers.has(getConnectionKey(targetWs))) {
+        targetWs.send(data)
+      }
+      return
+    }
+    if (targetWs) {
+      if (peers.has(getConnectionKey(targetWs))) {
+        targetWs.send(data)
+      }
+      return
+    }
+    for (const peer of peers.values()) {
       peer.send(data)
     }
   })
 
   const hooks: WSEvents = {
     onOpen(event, ws) {
-      peers.add(ws)
-      void context.emit(wsConnectedEvent, undefined, { raw: { open: event } }).catch(emitError => console.error('Failed to emit Hono WebSocket open event:', emitError))
+      peers.set(getConnectionKey(ws), ws)
+      void context.emit(wsConnectedEvent, undefined, { raw: { open: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket open event:', emitError))
     },
 
-    onMessage(event) {
+    onMessage(event, ws) {
       void readMessageText(event.data)
         .then(message => restoreInner(JSON.parse(message)))
         .then(
-          inner => context.emit(inner.eventa, inner.eventa.body, { raw: { message: event } }),
+          inner => context.emit(inner.eventa, inner.eventa.body, { raw: { message: event, ws } }),
           (error) => {
             console.error('Failed to parse WebSocket message:', error)
-            return context.emit(wsErrorEvent, { error }, { raw: { message: event } })
+            return context.emit(wsErrorEvent, { error }, { raw: { message: event, ws } })
           },
         )
         .catch(emitError => console.error('Failed to emit Hono WebSocket message:', emitError))
     },
 
     onClose(event, ws) {
-      peers.delete(ws)
-      void context.emit(wsDisconnectedEvent, undefined, { raw: { close: event } }).catch(emitError => console.error('Failed to emit Hono WebSocket close event:', emitError))
+      peers.delete(getConnectionKey(ws))
+      void context.emit(wsDisconnectedEvent, undefined, { raw: { close: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket close event:', emitError))
     },
 
-    onError(event) {
-      void context.emit(wsErrorEvent, { error: event }, { raw: { error: event } }).catch(emitError => console.error('Failed to emit Hono WebSocket error:', emitError))
+    onError(event, ws) {
+      void context.emit(wsErrorEvent, { error: event }, { raw: { error: event, ws } }).catch(emitError => console.error('Failed to emit Hono WebSocket error:', emitError))
     },
   }
 

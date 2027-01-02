@@ -1,5 +1,5 @@
 export { createGlobalContext } from './global'
-export type { H3GlobalAdapterOptions } from './global'
+export type { H3GlobalAdapterOptions, H3GlobalEmitOptions } from './global'
 export {
   wsErrorEvent as global,
   wsConnectedEvent as globalWsConnectedEvent,
@@ -11,4 +11,4 @@ export {
   wsDisconnectedEvent as peerWsDisconnectedEvent,
   wsErrorEvent as peerWsErrorEvent,
 } from './peer'
-export type { H3PeerAdapterOptions, PeerContext } from './peer'
+export type { H3PeerAdapterOptions, H3PeerHooksOptions, PeerContext } from './peer'
