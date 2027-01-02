@@ -220,8 +220,8 @@ catalogs:
       specifier: ^10.17.0
       version: 10.17.0
     hono:
-      specifier: ^5.0.6
-      version: 5.0.6
+      specifier: ^5.0.7
+      version: 5.0.7
     nanoid:
       specifier: ^6.0.2
       version: 6.0.2
@@ -311,7 +311,7 @@ importers:
         version: 10.17.0(jiti@2.6.1)
       hono:
         specifier: 'catalog:'
-        version: 5.0.6
+        version: 5.0.7
       playwright:
         specifier: 'catalog:'
         version: 1.66.1
@@ -1776,8 +1776,8 @@ packages:
     resolution: {integrity: sha512-iZyKG96/JwPz1N55vj2Ie2vXbhu440zfUfJvSwEqEbeLluk7NnapfGqa7LH0mOsnDxTF85Mx8/dyR6HfqcbmbQ==}
     engines: {node: '>=20'}
 
-  hono@5.0.6:
-    resolution: {integrity: sha512-1mYlei4WmYX7vg/+hN1Ok4MLmC2U6quQBOG4xBfwVIuAzmfWMckdF8N7oNqRNZrsGLF7iuhMvvxt660gf/C5SQ==}
+  hono@5.0.7:
+    resolution: {integrity: sha512-YZ0M/t5liB3gN9ik2qzVucEixBVRT/Yv3RL4WrQH+LHD1Bkxk3GKaHJ+eAj+4LtLq+2rA1Ce2tsaO2pNW3e5nQ==}
     engines: {node: '>=22.12.0'}
 
   hookable@6.1.2:
@@ -4302,7 +4302,7 @@ snapshots:
     dependencies:
       hookified: 1.15.1
 
-  hono@5.0.6: {}
+  hono@5.0.7: {}
 
   hookable@6.1.2: {}
 
